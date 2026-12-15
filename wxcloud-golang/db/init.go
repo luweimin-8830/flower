@@ -27,7 +27,6 @@ func Init() error {
 		dataBase = "flower"
 	}
 	source = fmt.Sprintf(source, user, pwd, addr, dataBase)
-	fmt.Println("start init mysql with ", source)
 
 	db, err := gorm.Open(mysql.Open(source), &gorm.Config{
 		NamingStrategy: schema.NamingStrategy{
@@ -66,7 +65,6 @@ func Init() error {
 
 	DB = db
 
-	fmt.Println("finish init mysql with ", source)
 	return nil
 }
 
