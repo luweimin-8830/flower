@@ -8,7 +8,7 @@
             left: paddingLeft + 'px',
             height: menuButtonInfo.height + 'px'
         }">
-            <picker class="family-picker-wrap" :style="{ height: menuButtonInfo.height + 'px' }"
+            <picker :disabled="switching" class="family-picker-wrap" :style="{ height: menuButtonInfo.height + 'px' }"
                 :value="currentFamilyIndex" :range="familyRange" :range-key="'name'" @change="handleFamilyChange">
                 <view class="family-picker" :style="{ height: menuButtonInfo.height + 'px' }">
                     <uni-icons type="home" size="18" color="var(--primary-color)"></uni-icons>
@@ -32,25 +32,29 @@
                 <text class="loading-text">加载中...</text>
             </view>
 
+            <view v-else-if="dirty && currentFamilyId" class="empty-wrapper">
+                <button @click="syncFamily">加载失败，点击重试</button>
+            </view>
             <view v-else-if="filteredPhotoGroups.length === 0" class="empty-wrapper">
                 <image src="/static/icon/c2m.svg" class="empty-icon" mode="aspectFit"></image>
                 <text class="empty-text">{{ hasPhotoFilter ? '没有符合条件的照片' : '暂无照片，请去成长记录中添加' }}</text>
             </view>
 
             <scroll-view v-else scroll-y class="photo-scroll-view" @scrolltolower="onReachBottom">
-                <view v-for="group in filteredPhotoGroups" :key="group.date" class="date-group">
+                <view v-for="group in visibleGroups" :key="group.date" class="date-group">
                     <view class="date-header">
                         <text class="date-text">{{ group.displayDate }}</text>
                     </view>
                     <view class="photo-grid">
                         <view v-for="(photo, pIndex) in group.photos" :key="photo.id" class="photo-item" @click="previewImage(photo.url)">
-                            <image :src="photo.url" mode="aspectFill" class="photo-image" lazy-load></image>
+                            <LazyPlantImage :src="photo.url" :original-width="photo.width" :original-height="photo.height" />
                             <view class="photo-info" v-if="photo.plantName">
                                 <text class="plant-name-tag">{{ photo.plantName }}</text>
                             </view>
                         </view>
                     </view>
                 </view>
+                <button v-if="visibleLimit < filteredPhotoCount" @click="onReachBottom">加载更多</button>
             </scroll-view>
         </view>
 
@@ -91,7 +95,7 @@
                     </picker>
                 </view>
 
-                <view class="filter-result-tip">当前显示 {{ filteredPhotoCount }} 张照片</view>
+                <view class="filter-result-tip">共匹配 {{ filteredPhotoCount }} 张照片</view>
                 <button class="filter-done-button" @click="closeFilterPopup">完成</button>
             </view>
         </uni-popup>
@@ -99,13 +103,26 @@
 </template>
 
 <script>
+import LazyPlantImage from './LazyPlantImage.vue';
 import { callContainer } from '../utils/request.js';
 
 export default {
     name: 'photoAlbum',
+    components: { LazyPlantImage },
+    props: { active: Boolean },
+    watch: {
+        active(value) { if (value) this.syncFamily(); },
+        photoKeyword: 'resetLimit',
+        filterStartDate: 'resetLimit',
+        filterEndDate: 'resetLimit'
+    },
     data() {
         return {
-            loading: true,
+            loading: false,
+            switching: false,
+            dirty: true,
+            requestId: 0,
+            visibleLimit: 30,
             groupedPhotos: [],
             statusBarHeight: 0,
             topBarHeight: 0,
@@ -136,6 +153,16 @@ export default {
                 })
             })).filter(group => group.photos.length > 0);
         },
+        visibleGroups() {
+            let remaining = this.visibleLimit;
+            const groups = [];
+            for (const group of this.filteredPhotoGroups) {
+                if (remaining <= 0) break;
+                groups.push({ ...group, photos: group.photos.slice(0, remaining) });
+                remaining -= group.photos.length;
+            }
+            return groups;
+        },
         filteredPhotoCount() {
             return this.filteredPhotoGroups.reduce((count, group) => count + group.photos.length, 0);
         },
@@ -148,30 +175,21 @@ export default {
     },
     mounted() {
         this.initPageInfo();
-        this.loadPhotos();
-        
-        // 监听家庭切换
-        uni.$on('familyChanged', this.handleFamilyChanged);
-        
-        // 监听数据刷新事件（与首页、详情页保持一致）
-        uni.$on('refreshHomeList', () => {
-            this.loadPhotos();
-        });
-        
-        // 监听页面显示事件，每次页面显示时刷新数据
-        uni.$on('tabChange', (tabIndex) => {
-            // 假设相册页是特定的tab索引，根据实际情况调整
-            if (tabIndex === 'photos') {
-                this.loadPhotos();
-            }
-        });
+        uni.$on('familyChanged', this.syncFamily);
+        uni.$on('refreshHomeList', this.invalidate);
+        this.syncFamily();
     },
     beforeUnmount() {
-        uni.$off('familyChanged', this.handleFamilyChanged);
-        uni.$off('refreshHomeList');
-        uni.$off('tabChange');
+        this.requestId++;
+        uni.$off('familyChanged', this.syncFamily);
+        uni.$off('refreshHomeList', this.invalidate);
     },
     methods: {
+        resetLimit() { this.visibleLimit = 30; },
+        invalidate() {
+            this.dirty = true;
+            this.$nextTick(this.syncFamily);
+        },
         initPageInfo() {
             const now = new Date();
             this.today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -192,97 +210,90 @@ export default {
                 this.menuButtonInfo = { top: 8, width: 87, height: 32 };
                 this.paddingLeft = 12;
             }
+        },
+        syncFamily() {
             const families = uni.getStorageSync('family') || [];
             this.familyRange = families;
             const familyId = uni.getStorageSync('familyId');
             const familyIndex = families.findIndex(item => String(item.id) === String(familyId));
             this.currentFamilyIndex = familyIndex < 0 ? 0 : familyIndex;
+            if (String(this.currentFamilyId) !== String(familyId)) {
+                this.requestId++;
+                this.currentFamilyId = familyId;
+                this.groupedPhotos = [];
+                this.resetLimit();
+                this.loading = false;
+                this.dirty = true;
+            }
+            if (this.active && familyId && this.dirty && !this.loading) return this.loadPhotos();
         },
         async handleFamilyChange(e) {
             const index = Number(e.detail.value);
             const family = this.familyRange[index];
-            if (!family) return;
-            this.currentFamilyIndex = index;
-            this.currentFamilyId = family.id;
-            uni.setStorageSync('familyId', family.id);
-            try { await callContainer('/api/family/switch', { familyId: family.id }); } catch (error) { console.error('切换家庭失败:', error); }
-            uni.$emit('familyChanged', family.id);
-            this.loadPhotos();
-        },
-        async handleFamilyChanged(newFamilyId) {
-            this.currentFamilyId = newFamilyId;
-            await this.loadPhotos();
-        },
-        // 处理图片上传完成事件
-        async handlePhotoUploaded() {
-            console.log('检测到新图片上传，刷新相册');
-            await this.loadPhotos();
+            if (!family || this.switching || String(family.id) === String(this.currentFamilyId)) return;
+            this.switching = true;
+            try {
+                const result = await callContainer('/api/family/switch', { familyId: family.id });
+                if (result.code !== 0) throw new Error(result.msg);
+                uni.setStorageSync('familyId', family.id);
+                uni.$emit('familyChanged', family.id);
+            } catch (error) {
+                uni.showToast({ title: '切换家庭失败', icon: 'none' });
+            } finally {
+                this.switching = false;
+            }
         },
         async loadPhotos() {
+            const familyId = this.currentFamilyId;
+            const requestId = ++this.requestId;
+            this.loading = true;
+            this.dirty = false;
             try {
-                this.loading = true;
-                const familyId = uni.getStorageSync('familyId');
-                if (!familyId) {
-                    this.loading = false;
-                    return;
-                }
-                this.currentFamilyId = familyId;
-
                 // 获取家庭日志，日志中包含图片
                 const result = await callContainer('/api/plant/log/list', {
                     familyId: parseInt(familyId)
                 });
 
-                if (result && result.data) {
-                    const photos = [];
-                    result.data.forEach(log => {
-                        if (log.images && log.images.length > 0) {
-                            log.images.forEach(img => {
-                                photos.push({
-                                    url: img.url,
-                                    id: img.id,
-                                    plantName: log.plant ? log.plant.name : '',
-                                    logTime: log.logTime
-                                });
-                            });
-                        }
-                    });
-                    
-                    // 按日期分组
-                    const groups = {};
-                    photos.forEach(photo => {
-                        // 提取 YYYY-MM-DD
-                        const dateStr = photo.logTime ? photo.logTime.split('T')[0] : '未知日期';
-                        if (!groups[dateStr]) {
-                            groups[dateStr] = [];
-                        }
-                        groups[dateStr].push(photo);
-                    });
-
-                    // 排序并格式化展示日期
-                    const sortedDates = Object.keys(groups).sort((a, b) => b.localeCompare(a));
-                    this.groupedPhotos = sortedDates.map(date => {
-                        let displayDate = date;
-                        if (date !== '未知日期') {
-                            const d = new Date(date);
-                            displayDate = `${d.getMonth() + 1}月${d.getDate()}日`;
-                            // 如果不是今年，增加年份
-                            if (d.getFullYear() !== new Date().getFullYear()) {
-                                displayDate = `${d.getFullYear()}年${displayDate}`;
-                            }
-                        }
-                        return {
-                            date,
-                            displayDate,
-                            photos: groups[date]
-                        };
+                if (requestId !== this.requestId) return;
+                if (this.dirty) {
+                    this.loading = false;
+                    return this.syncFamily();
+                }
+                const logs = result?.data ?? [];
+                if (result?.code !== 0 || !Array.isArray(logs)) throw new Error('无效的相册数据');
+                this.groupedPhotos = this.groupLogs(logs);
+            } catch (error) {
+                if (requestId !== this.requestId) return;
+                console.error('加载照片失败:', error);
+                this.dirty = true;
+                this.loading = false;
+                return;
+            }
+            this.loading = false;
+        },
+        groupLogs(logs) {
+            const groups = {};
+            for (const log of logs) {
+                const date = log.logTime ? log.logTime.split('T')[0] : '未知日期';
+                for (const img of log.images || []) {
+                    if (!img.url) continue;
+                    if (!groups[date]) groups[date] = [];
+                    groups[date].push({
+                        url: img.url, id: img.id, width: img.width, height: img.height,
+                        plantName: log.plant?.name || ''
                     });
                 }
-            } catch (error) {
-                console.error('加载照片失败:', error);
-            } finally {
-                this.loading = false;
             }
+            const year = new Date().getFullYear();
+            return Object.keys(groups).sort((a, b) => b.localeCompare(a)).map(date => {
+                let displayDate = date;
+                if (date !== '未知日期') {
+                    const d = new Date(date);
+                    const prefix = d.getFullYear() === year ? '' : d.getFullYear() + '年';
+                    displayDate = prefix + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+                }
+                return { date, displayDate, photos: groups[date] };
+            });
         },
         previewImage(currentUrl) {
             const allUrls = [];
@@ -295,7 +306,7 @@ export default {
             });
         },
         onReachBottom() {
-            // 分页逻辑可以在此添加
+            this.visibleLimit += 30;
         },
         openFilterPopup() {
             wx.vibrateShort({ type: 'light' });
@@ -311,11 +322,6 @@ export default {
             this.filterEndDate = '';
             wx.vibrateShort({ type: 'light' });
         }
-    },
-    // 添加页面显示时的生命周期钩子
-    onShow() {
-        // 页面显示时刷新数据
-        this.loadPhotos();
     }
 };
 </script>
@@ -382,11 +388,6 @@ export default {
     overflow: hidden;
     border-radius: 9px;
     background: var(--surface-bg);
-}
-
-.photo-image {
-    width: 100%;
-    height: 100%;
 }
 
 .photo-info {

@@ -98,8 +98,10 @@
 								</view>
 								<text class="log-content" v-if="log.content">{{ log.content }}</text>
 								<view class="log-images" v-if="log.images && log.images.length > 0">
-									<image v-for="(img, idx) in log.images" :key="idx" :src="img.url" mode="aspectFill"
-										class="thumb" @click.stop="previewImages(log.images, idx)"></image>
+									<view v-for="(img, idx) in log.images" :key="idx"
+										class="thumb" @click.stop="previewImages(log.images, idx)">
+										<LazyPlantImage :src="img.url" :original-width="img.width" :original-height="img.height" />
+									</view>
 								</view>
 							</view>
 							<!-- 🌟 所有记录都可以删除 -->
@@ -116,13 +118,14 @@
 </template>
 
 <script>
+import LazyPlantImage from './LazyPlantImage.vue';
 import { callContainer } from '../utils/request';
 import navBar from './navBar.vue';
 import careIcon from './careIcon.vue';
 
 export default {
 	name: 'logCalendar',
-	components: { navBar, careIcon },
+	components: { navBar, careIcon, LazyPlantImage },
 	props: {
 		showNav: {
 			type: Boolean,
@@ -839,6 +842,7 @@ export default {
 			gap: 6px;
 
 			.thumb {
+				overflow: hidden;
 				width: 60px;
 				height: 60px;
 				border-radius: 4px;

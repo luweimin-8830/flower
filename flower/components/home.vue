@@ -1014,6 +1014,7 @@ export default {
             })
         }
 
+        uni.$emit('familyChanged', defaultFamilyId)
         this.loadFamilyData()
         // uni.$off('refreshFamilyList');
         // uni.$on('refreshFamilyList', (data) => {

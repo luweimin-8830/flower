@@ -47,7 +47,7 @@
 		<view v-if="imageViewerVisible" class="log-image-viewer">
 			<swiper class="viewer-swiper" :current="imageViewerIndex" @change="handleViewerChange">
 				<swiper-item v-for="(image, viewerIndex) in allLogImages" :key="`${image.id || image.url}-${viewerIndex}`" class="viewer-slide">
-					<image class="viewer-image" :src="image.url" mode="aspectFit"></image>
+					<image v-if="viewerIndex === imageViewerIndex" class="viewer-image" :src="image.url" mode="aspectFit"></image>
 				</swiper-item>
 			</swiper>
 			<view class="viewer-toolbar" :style="{ top: (topBarHeight + 8) + 'px' }">
@@ -253,9 +253,11 @@
 									
 									<!-- 图片展示 -->
 									<view class="log-images" v-if="log.images && log.images.length > 0">
-										<image v-for="(img, iIndex) in log.images" :key="iIndex" 
-											:src="img.url" mode="aspectFill" class="log-img"
-											@click.stop="previewLogImages(log.images, iIndex)"></image>
+										<view v-for="(img, iIndex) in log.images" :key="iIndex"
+											class="log-img"
+											@click.stop="previewLogImages(log.images, iIndex)">
+											<LazyPlantImage :src="img.url" :original-width="img.width" :original-height="img.height" />
+										</view>
 									</view>
 								</view>
 								
@@ -275,6 +277,7 @@
 
 
 <script>
+import LazyPlantImage from '../../components/LazyPlantImage.vue';
 import navBar from '@/components/navBar.vue'
 import careIcon from '@/components/careIcon.vue'
 import { callContainer } from '../../utils/request';
@@ -302,7 +305,7 @@ export default {
 			imageUrl: imageUrl
 		};
 	},
-	components: { navBar, careIcon },
+	components: { navBar, careIcon, LazyPlantImage },
 	data() {
 		return {
 			topBarHeight: 0,

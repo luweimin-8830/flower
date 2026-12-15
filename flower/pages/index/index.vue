@@ -3,9 +3,9 @@
     <loadingPage ref="loading" />
 
     <view class="page-stage">
-      <view v-show="activeTab === 'photos'" class="tab-page"><photoAlbum ref="photoAlbumComponent" /></view>
+      <view v-show="activeTab === 'photos'" class="tab-page"><photoAlbum v-if="albumVisited || activeTab === 'photos'" :active="activeTab === 'photos'" ref="photoAlbumComponent" /></view>
       <view v-show="activeTab === 'garden'" class="tab-page"><home ref="homeComponent" /></view>
-      <view v-show="activeTab === 'calendar'" class="tab-page"><logCalendar ref="calendarComponent" /></view>
+      <view v-show="activeTab === 'calendar'" class="tab-page"><logCalendar v-if="calendarVisited" :key="calendarFamily" ref="calendarComponent" /></view>
       <view v-show="activeTab === 'mine'" class="tab-page"><my /></view>
     </view>
 
@@ -41,6 +41,9 @@ export default {
   data() {
     return {
       activeTab: 'garden',
+      albumVisited: false,
+      calendarVisited: false,
+      calendarFamily: '',
       tabs: [
         { key: 'photos', label: '照片', icon: 'image' },
         { key: 'garden', label: '花园', icon: 'home' },
@@ -58,15 +61,20 @@ export default {
       }
     })
     uni.$on('switchTab', this.handleExternalTab)
+    uni.$on('refreshHomeList', this.invalidateCalendar)
+    uni.$on('familyChanged', this.onFamilyChanged)
   },
   onShow() {
     this.$nextTick(() => {
       if (this.$refs.homeComponent) this.$refs.homeComponent.onPageShow()
-      if (this.$refs.calendarComponent) this.$refs.calendarComponent.initData()
+      this.$refs.photoAlbumComponent?.syncFamily()
+      if (this.activeTab === 'calendar') this.syncCalendar(true)
     })
   },
   onUnload() {
     uni.$off('switchTab', this.handleExternalTab)
+    uni.$off('refreshHomeList', this.invalidateCalendar)
+    uni.$off('familyChanged', this.onFamilyChanged)
   },
   methods: {
     addPlant() {
@@ -75,9 +83,25 @@ export default {
       // #endif
       uni.navigateTo({ url: '/pages/plantEdit/plantEdit?type=add' })
     },
+    invalidateCalendar() {
+      if (this.activeTab !== 'calendar') this.calendarVisited = false
+    },
+    onFamilyChanged() {
+      if (this.activeTab === 'calendar') this.syncCalendar(false)
+      else this.invalidateCalendar()
+    },
+    syncCalendar(refresh) {
+      const family = String(uni.getStorageSync('familyId'))
+      if (refresh && this.calendarFamily === family) this.$refs.calendarComponent?.initData()
+      this.calendarFamily = family
+      this.calendarVisited = true
+    },
     switchTab(key) {
       if (this.activeTab === key) return
+      if (this.activeTab === 'photos') this.albumVisited = true
       this.activeTab = key
+      if (key === 'calendar') this.syncCalendar(false)
+      if (key === 'garden') this.$refs.homeComponent?.onPageShow()
       uni.$emit('tabChange', key)
       // #ifdef MP-WEIXIN
       wx.vibrateShort({ type: 'light' })
