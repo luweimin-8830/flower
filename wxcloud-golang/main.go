@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"wxcloud-golang/db"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/handler"
 	"wxcloud-golang/service"
 	"wxcloud-golang/telemetry"
@@ -43,12 +44,17 @@ func main() {
 		}()
 	}
 
-	if err := db.Init(); err != nil {
-		log.Fatalf("mysql init failed: %+v", err)
+	if err := bridge.Init(); err != nil {
+		log.Fatal(err)
 	}
-
-	// 启动提醒任务工作者
-	service.StartRemindWorker()
+	if !bridge.Enabled() {
+		if err := db.Init(); err != nil {
+			log.Fatalf("mysql init failed: %+v", err)
+		}
+	}
+	if !bridge.Enabled() || os.Getenv("FLOWER_REMIND_WORKER") == "1" {
+		service.StartRemindWorker()
+	}
 
 	r := gin.Default()
 	telemetry.UseMiddleware(r, cfg.ServiceName)
@@ -56,6 +62,17 @@ func main() {
 	r.GET("/", handler.IndexHandler)
 
 	api := r.Group("/api")
+	if bridge.Enabled() {
+		api.Use(func(c *gin.Context) {
+			actor := c.GetHeader("X-WX-OPENID")
+			if actor == "" {
+				c.AbortWithStatus(401)
+				return
+			}
+			c.Request = c.Request.WithContext(bridge.As(c.Request.Context(), actor))
+			c.Next()
+		})
+	}
 	{
 		api.POST("/login", handler.UserLoginHandler)
 		api.POST("/user/update", handler.UpdateUserHandler)

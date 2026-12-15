@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"wxcloud-golang/db"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/db/model"
 	"wxcloud-golang/response"
 
@@ -31,7 +32,12 @@ func GetWeatherHandler(c *gin.Context) {
 
 	openID := c.GetHeader("X-WX-OPENID")
 	ctx := c.Request.Context()
-	database := db.Conn(ctx)
+	read := func(op, query string, out any, args ...any) error {
+		if bridge.Enabled() {
+			return bridge.Call(ctx, op, out, args...)
+		}
+		return db.Conn(ctx).Where(query, args...).First(out).Error
+	}
 
 	var user model.User
 	var city string
@@ -39,7 +45,7 @@ func GetWeatherHandler(c *gin.Context) {
 
 	// 1. 前端传入经纬度,先去和user表存入对比,如果3位小数内都一致,直接取出市名
 	if openID != "" {
-		if err := database.Where("open_id = ?", openID).First(&user).Error; err == nil {
+		if err := read("GetUserByOpenID", "open_id = ?", &user, openID); err == nil {
 			// 对比经纬度，保留3位小数比较
 			if user.City != "" && user.Adcode != "" &&
 				math.Abs(req.Longitude-user.Longitude) < 0.001 &&
@@ -75,12 +81,16 @@ func GetWeatherHandler(c *gin.Context) {
 
 				// 存入 user 表
 				if openID != "" {
-					database.Model(&model.User{}).Where("open_id = ?", openID).Updates(map[string]interface{}{
+					fields := map[string]interface{}{
 						"longitude": req.Longitude,
 						"latitude":  req.Latitude,
 						"city":      city,
-						"adcode":    adcode,
-					})
+						"adcode":    adcode}
+					if bridge.Enabled() {
+						_ = bridge.Call(ctx, "UpdateLocation", nil, fields)
+					} else {
+						db.Conn(ctx).Model(&model.User{}).Where("open_id = ?", openID).Updates(fields)
+					}
 				}
 			}
 		}
@@ -94,7 +104,7 @@ func GetWeatherHandler(c *gin.Context) {
 	// 3. 先用市名和今日日期去天气表中查询
 	today := time.Now().Format("2006-01-02")
 	var cache model.WeatherCache
-	if err := database.Where("city = ? AND date = ?", city, today).First(&cache).Error; err == nil {
+	if err := read("GetWeather", "city = ? AND date = ?", &cache, city, today); err == nil {
 		var casts []interface{}
 		_ = json.Unmarshal([]byte(cache.Casts), &casts)
 		response.Success(c, gin.H{
@@ -139,7 +149,11 @@ func GetWeatherHandler(c *gin.Context) {
 		Icon:        icon,
 		Casts:       string(castsJSON),
 	}
-	database.Create(&newCache)
+	if bridge.Enabled() {
+		_ = bridge.Call(ctx, "AddWeather", nil, newCache)
+	} else {
+		db.Conn(ctx).Create(&newCache)
+	}
 
 	response.Success(c, gin.H{
 		"city":    city,

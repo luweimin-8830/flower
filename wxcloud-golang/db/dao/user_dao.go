@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 	"wxcloud-golang/db"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/db/model"
 
 	"gorm.io/gorm"
@@ -12,6 +13,9 @@ import (
 
 // 创建用户
 func CreateUser(ctx context.Context, user *model.User) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "CreateUser", user, user)
+	}
 	return execWithSpan(ctx, "INSERT", "user", func(conn *gorm.DB) error {
 		return conn.Create(user).Error
 	})
@@ -19,6 +23,11 @@ func CreateUser(ctx context.Context, user *model.User) error {
 
 // 获取用户列表
 func GetUserByOpenID(ctx context.Context, OPENID string) (*model.User, error) {
+	if bridge.Enabled() {
+		var res *model.User
+		err := bridge.Call(ctx, "GetUserByOpenID", &res, OPENID)
+		return res, err
+	}
 	var user model.User
 	err := execWithSpan(ctx, "SELECT", "user", func(conn *gorm.DB) error {
 		return conn.Where("open_id = ?", OPENID).First(&user).Error
@@ -28,6 +37,9 @@ func GetUserByOpenID(ctx context.Context, OPENID string) (*model.User, error) {
 
 // 更新用户列表
 func UpdateUser(ctx context.Context, user *model.User) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "UpdateUser", nil, user)
+	}
 	return execWithSpan(ctx, "UPDATE", "user", func(conn *gorm.DB) error {
 		// 使用 Updates 而不是 Save，避免触发零值日期 (0001-01-01) 的更新导致 MySQL 报错
 		return conn.Model(user).Updates(user).Error
@@ -36,6 +48,9 @@ func UpdateUser(ctx context.Context, user *model.User) error {
 
 // 更新最后登录时间
 func UpdateUserLastLogin(ctx context.Context, userID uint) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "UpdateUserLastLogin", nil, userID)
+	}
 	return execWithSpan(ctx, "UPDATE", "user", func(conn *gorm.DB) error {
 		return conn.Model(&model.User{}).Where("id = ?", userID).Update("last_date_at", time.Now()).Error
 	})
@@ -43,6 +58,9 @@ func UpdateUserLastLogin(ctx context.Context, userID uint) error {
 
 // DeleteUser 删除用户
 func DeleteUser(ctx context.Context, id int) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "DeleteUser", nil, id)
+	}
 	return execWithSpan(ctx, "DELETE", "user", func(conn *gorm.DB) error {
 		return conn.Delete(&model.User{}, id).Error
 	})
@@ -50,6 +68,9 @@ func DeleteUser(ctx context.Context, id int) error {
 
 // 创建家庭
 func CreateFamily(ctx context.Context, family *model.Family) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "CreateFamily", family, family)
+	}
 	return execWithSpan(ctx, "INSERT", "family", func(conn *gorm.DB) error {
 		return conn.Transaction(func(tx *gorm.DB) error {
 			// 1. 创建家庭记录
@@ -77,6 +98,9 @@ func CreateFamily(ctx context.Context, family *model.Family) error {
 
 // 创建家庭成员
 func CreateFamilyMember(ctx context.Context, familyMember *model.FamilyMember) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "CreateFamilyMember", familyMember, familyMember)
+	}
 	return execWithSpan(ctx, "INSERT", "family_member", func(conn *gorm.DB) error {
 		return conn.Create(familyMember).Error
 	})
@@ -84,6 +108,11 @@ func CreateFamilyMember(ctx context.Context, familyMember *model.FamilyMember) e
 
 // 查询家庭列表
 func GetFamilyList(ctx context.Context, OPENID string) ([]model.Family, error) {
+	if bridge.Enabled() {
+		var res []model.Family
+		err := bridge.Call(ctx, "GetFamilyList", &res, OPENID)
+		return res, err
+	}
 	var family []model.Family
 	err := execWithSpan(ctx, "SELECT", "family", func(conn *gorm.DB) error {
 		return conn.Model(&model.Family{}).
@@ -104,6 +133,11 @@ func GetFamilyList(ctx context.Context, OPENID string) ([]model.Family, error) {
 
 // 查询是否存在家庭
 func GetFamilyByOpenId(ctx context.Context, OPENID string) (*model.Family, error) {
+	if bridge.Enabled() {
+		var res *model.Family
+		err := bridge.Call(ctx, "GetFamilyByOpenId", &res, OPENID)
+		return res, err
+	}
 	var family model.Family
 	err := execWithSpan(ctx, "SELECT", "family", func(conn *gorm.DB) error {
 		return conn.Model(&model.Family{}).Joins("INNER JOIN family_member ON family_member.family_id = family.id").
@@ -113,6 +147,9 @@ func GetFamilyByOpenId(ctx context.Context, OPENID string) (*model.Family, error
 }
 
 func DeleteFamilyWithData(ctx context.Context, familyID uint) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "DeleteFamilyWithData", nil, familyID)
+	}
 	// 开启事务
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var plantIDs []uint
@@ -150,6 +187,9 @@ func DeleteFamilyWithData(ctx context.Context, familyID uint) error {
 }
 
 func UpdateFamilySortOrder(ctx context.Context, familyIDs []uint, currentOpenID string) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "UpdateFamilySortOrder", nil, familyIDs, currentOpenID)
+	}
 	return execWithSpan(ctx, "UPDATE", "family_member", func(conn *gorm.DB) error {
 		return conn.Transaction(func(tx *gorm.DB) error {
 			for index, familyID := range familyIDs {
@@ -170,6 +210,9 @@ func UpdateFamilySortOrder(ctx context.Context, familyIDs []uint, currentOpenID 
 }
 
 func SwitchCurrentFamily(ctx context.Context, openID string, familyID uint) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "SwitchCurrentFamily", nil, openID, familyID)
+	}
 	return execWithSpan(ctx, "UPDATE", "user", func(conn *gorm.DB) error {
 		// 1. 安全检查：确认用户是该家庭成员
 		var count int64
@@ -192,6 +235,9 @@ func SwitchCurrentFamily(ctx context.Context, openID string, familyID uint) erro
 }
 
 func UpdateFamilyName(ctx context.Context, openID string, familyID uint, newName string) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "UpdateFamilyName", nil, openID, familyID, newName)
+	}
 	return execWithSpan(ctx, "UPDATE", "family", func(conn *gorm.DB) error {
 		var role string
 		err := conn.Model(&model.FamilyMember{}).

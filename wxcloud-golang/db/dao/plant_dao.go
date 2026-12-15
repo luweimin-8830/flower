@@ -2,6 +2,7 @@ package dao
 
 import (
 	"context"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/db/model"
 
 	"gorm.io/gorm"
@@ -9,12 +10,20 @@ import (
 
 // 创建植物
 func CreatePlant(ctx context.Context, plant *model.Plant) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "CreatePlant", plant, plant)
+	}
 	return execWithSpan(ctx, "INSERT", "plant", func(conn *gorm.DB) error {
 		return conn.Create(plant).Error
 	})
 }
 
 func GetPlantByID(ctx context.Context, id uint) (*model.Plant, error) {
+	if bridge.Enabled() {
+		var res *model.Plant
+		err := bridge.Call(ctx, "GetPlantByID", &res, id)
+		return res, err
+	}
 	var plant model.Plant
 	err := execWithSpan(ctx, "SELECT", "plant", func(conn *gorm.DB) error {
 		err := conn.Preload("Cover").Preload("Tags").First(&plant, id).Error
@@ -29,6 +38,11 @@ func GetPlantByID(ctx context.Context, id uint) (*model.Plant, error) {
 }
 
 func GetPlantByFamilyID(ctx context.Context, familyID uint) ([]model.Plant, error) {
+	if bridge.Enabled() {
+		var res []model.Plant
+		err := bridge.Call(ctx, "GetPlantByFamilyID", &res, familyID)
+		return res, err
+	}
 	var plants []model.Plant
 	err := execWithSpan(ctx, "SELECT", "plant", func(conn *gorm.DB) error {
 		err := conn.Where("family_id = ? AND death_at IS NULL", familyID).Order("created_at desc").Preload("Cover").Preload("Tags").Find(&plants).Error
@@ -47,6 +61,14 @@ func GetPlantByFamilyID(ctx context.Context, familyID uint) ([]model.Plant, erro
 }
 
 func GetPlantsPaged(ctx context.Context, familyID uint, isDead bool, page, pageSize int, tagID uint, keyword string) ([]model.Plant, int64, error) {
+	if bridge.Enabled() {
+		var res struct {
+			Plants []model.Plant
+			Total  int64
+		}
+		err := bridge.Call(ctx, "GetPlantsPaged", &res, familyID, isDead, page, pageSize, tagID, keyword)
+		return res.Plants, res.Total, err
+	}
 	var plants []model.Plant
 	var total int64
 	err := execWithSpan(ctx, "SELECT", "plant", func(conn *gorm.DB) error {
@@ -88,12 +110,18 @@ func GetPlantsPaged(ctx context.Context, familyID uint, isDead bool, page, pageS
 }
 
 func DeletePlant(ctx context.Context, id uint) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "DeletePlant", nil, id)
+	}
 	return execWithSpan(ctx, "DELETE", "plant", func(conn *gorm.DB) error {
 		return conn.Delete(&model.Plant{}, id).Error
 	})
 }
 
 func UpdatePlant(ctx context.Context, plantID uint, updateDate map[string]any, newTagIDs []uint) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "UpdatePlant", nil, plantID, updateDate, newTagIDs)
+	}
 	return execWithSpan(ctx, "UPDATE", "plant", func(conn *gorm.DB) error {
 		tx := conn.Begin()
 		if err := tx.Model(&model.Plant{}).Where("id = ?", plantID).Updates(updateDate).Error; err != nil {

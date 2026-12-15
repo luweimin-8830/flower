@@ -3,6 +3,7 @@ package handler
 import (
 	"time"
 	"wxcloud-golang/db"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/db/model"
 	"wxcloud-golang/response"
 
@@ -27,6 +28,15 @@ func GetChartDataHandler(c *gin.Context) {
 
 	ctx := c.Request.Context()
 
+	if bridge.Enabled() {
+		var stats []ChartItem
+		if err := bridge.Call(ctx, "PieChart", &stats, req.FamilyID); err != nil {
+			response.Fail(c, err.Error())
+			return
+		}
+		response.Success(c, stats)
+		return
+	}
 	// 1. 获取所有有标签的统计
 	var tagStats []ChartItem
 	err := db.DB.WithContext(ctx).Model(&model.Tag{}).
@@ -93,7 +103,14 @@ func GetCareChartHandler(c *gin.Context) {
 
 	// 1. 获取该家庭的所有养护项映射，用于将 action_type 转为用户定义的中文名
 	var careActions []model.CareAction
-	db.DB.WithContext(ctx).Where("family_id = ?", req.FamilyID).Find(&careActions)
+	if bridge.Enabled() {
+		if err := bridge.Call(ctx, "GetCareByFamilyID", &careActions, req.FamilyID); err != nil {
+			response.Fail(c, err.Error())
+			return
+		}
+	} else {
+		db.DB.WithContext(ctx).Where("family_id = ?", req.FamilyID).Find(&careActions)
+	}
 	careMap := make(map[string]string)
 	for _, a := range careActions {
 		careMap[a.Type] = a.Name
@@ -109,14 +126,19 @@ func GetCareChartHandler(c *gin.Context) {
 	startDate := time.Date(req.Year, time.Month(req.Month), 1, 0, 0, 0, 0, time.Local)
 	endDate := startDate.AddDate(0, 1, 0)
 
-	err := db.DB.WithContext(ctx).Model(&model.PlantLog{}).
-		Select("action_type, COUNT(*) as count").
-		Joins("JOIN plant ON plant.id = plant_log.plant_id").
-		Where("plant.family_id = ? AND plant_log.log_time >= ? AND plant_log.log_time < ? AND plant_log.deleted_at IS NULL", req.FamilyID, startDate, endDate).
-		Group("action_type").
-		Order("count DESC").
-		Limit(10).
-		Scan(&results).Error
+	var err error
+	if bridge.Enabled() {
+		err = bridge.Call(ctx, "CareChart", &results, req.FamilyID, startDate, endDate)
+	} else {
+		err = db.DB.WithContext(ctx).Model(&model.PlantLog{}).
+			Select("action_type, COUNT(*) as count").
+			Joins("JOIN plant ON plant.id = plant_log.plant_id").
+			Where("plant.family_id = ? AND plant_log.log_time >= ? AND plant_log.log_time < ? AND plant_log.deleted_at IS NULL", req.FamilyID, startDate, endDate).
+			Group("action_type").
+			Order("count DESC").
+			Limit(10).
+			Scan(&results).Error
+	}
 
 	if err != nil {
 		response.Fail(c, "获取养护统计失败")

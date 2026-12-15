@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 	"wxcloud-golang/db"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/db/model"
 
 	"gorm.io/gorm"
@@ -11,6 +12,9 @@ import (
 
 // BatchCreatePlantLogs 批量插入日志（包含图片关联逻辑）
 func BatchCreatePlantLogs(ctx context.Context, logs []*model.PlantLog, imageIDs []uint) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "BatchCreatePlantLogs", nil, logs, imageIDs)
+	}
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 1. 查图片
 		var images []model.Image
@@ -38,6 +42,11 @@ func BatchCreatePlantLogs(ctx context.Context, logs []*model.PlantLog, imageIDs 
 
 // GetPlantLogsByPlantID 查询指定植物的日志
 func GetPlantLogsByPlantID(ctx context.Context, plantID uint) ([]*model.PlantLog, error) {
+	if bridge.Enabled() {
+		var res []*model.PlantLog
+		err := bridge.Call(ctx, "GetPlantLogsByPlantID", &res, plantID)
+		return res, err
+	}
 	var logs []*model.PlantLog
 	err := db.DB.WithContext(ctx).
 		Preload("Images").
@@ -49,6 +58,11 @@ func GetPlantLogsByPlantID(ctx context.Context, plantID uint) ([]*model.PlantLog
 
 // GetPlantLogsByFamilyID 查询指定家庭下所有植物的日志
 func GetPlantLogsByFamilyID(ctx context.Context, familyID uint) ([]*model.PlantLog, error) {
+	if bridge.Enabled() {
+		var res []*model.PlantLog
+		err := bridge.Call(ctx, "GetPlantLogsByFamilyID", &res, familyID)
+		return res, err
+	}
 	var logs []*model.PlantLog
 	err := db.DB.WithContext(ctx).
 		Preload("Images").
@@ -61,11 +75,17 @@ func GetPlantLogsByFamilyID(ctx context.Context, familyID uint) ([]*model.PlantL
 
 // DeletePlantLogByID 删除日志
 func DeletePlantLogByID(ctx context.Context, logID uint) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "DeletePlantLogByID", nil, logID)
+	}
 	return db.DB.WithContext(ctx).Select("Images").Delete(&model.PlantLog{}, logID).Error
 }
 
 // UpdatePlantLog 更新日志
 func UpdatePlantLog(ctx context.Context, log *model.PlantLog, imageIDs []uint) error {
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "UpdatePlantLog", nil, log, imageIDs)
+	}
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 1. 更新基本信息
 		if err := tx.Model(log).Updates(map[string]interface{}{
@@ -94,6 +114,11 @@ func UpdatePlantLog(ctx context.Context, log *model.PlantLog, imageIDs []uint) e
 
 // GetPlantLogByID 获取单条日志
 func GetPlantLogByID(ctx context.Context, logID uint) (*model.PlantLog, error) {
+	if bridge.Enabled() {
+		var res *model.PlantLog
+		err := bridge.Call(ctx, "GetPlantLogByID", &res, logID)
+		return res, err
+	}
 	var log model.PlantLog
 	err := db.DB.WithContext(ctx).Preload("Images").First(&log, logID).Error
 	return &log, err
@@ -101,6 +126,11 @@ func GetPlantLogByID(ctx context.Context, logID uint) (*model.PlantLog, error) {
 
 // CheckTodayActionExists 检查今日是否已存在某种操作
 func CheckTodayActionExists(ctx context.Context, plantID uint, actionType string) (bool, error) {
+	if bridge.Enabled() {
+		var res bool
+		err := bridge.Call(ctx, "CheckTodayActionExists", &res, plantID, actionType)
+		return res, err
+	}
 	var count int64
 	today := time.Now().Format("2006-01-02")
 	err := db.DB.WithContext(ctx).Model(&model.PlantLog{}).

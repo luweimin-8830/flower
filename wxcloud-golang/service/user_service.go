@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/db/dao"
 	"wxcloud-golang/db/model"
 
@@ -172,16 +173,19 @@ func AddRemindTask(ctx context.Context, openID string, familyID uint, plantID ui
 		ActionType: actionType,
 		Status:     0,
 	}
+	if bridge.Enabled() {
+		return bridge.Call(ctx, "AddReminder", nil, task)
+	}
 	return dao.GetDB(ctx).Create(task).Error
 }
 
 type SubscribeMessageRequest struct {
-	ToUser           string            `json:"touser"`
-	TemplateID       string            `json:"template_id"`
-	Page             string            `json:"page"`
-	Data             map[string]Value  `json:"data"`
-	MiniprogramState string            `json:"miniprogram_state"`
-	Lang             string            `json:"lang"`
+	ToUser           string           `json:"touser"`
+	TemplateID       string           `json:"template_id"`
+	Page             string           `json:"page"`
+	Data             map[string]Value `json:"data"`
+	MiniprogramState string           `json:"miniprogram_state"`
+	Lang             string           `json:"lang"`
 }
 
 type Value struct {
@@ -190,11 +194,16 @@ type Value struct {
 
 func SendSubscribeMessage(ctx context.Context, task *model.RemindTask) error {
 	templateID := "jtmMCRDxoFP3AEDRAi0yNGo9PXI_3BGyb7bcqdlSJk4"
-	
+
 	plantName := "植物养护提醒"
 	if task.PlantID > 0 {
 		var plant model.Plant
-		err := dao.GetDB(ctx).First(&plant, task.PlantID).Error
+		var err error
+		if bridge.Enabled() {
+			err = bridge.Call(ctx, "ReminderPlant", &plant, task.ID)
+		} else {
+			err = dao.GetDB(ctx).First(&plant, task.PlantID).Error
+		}
 		if err == nil && plant.Name != "" {
 			plantName = plant.Name
 		}
@@ -202,11 +211,11 @@ func SendSubscribeMessage(ctx context.Context, task *model.RemindTask) error {
 
 	// 组装订阅消息内容
 	data := map[string]Value{
-		"thing8": {Value: plantName}, // 作物名称
-		"thing4": {Value: "需要关注"},   // 作物状态
+		"thing8": {Value: plantName},                                  // 作物名称
+		"thing4": {Value: "需要关注"},                                     // 作物状态
 		"time6":  {Value: task.RemindTime.Format("2006-01-02 15:04")}, // 时间
-		"thing7": {Value: "请及时查看您的植物状态"}, // 温馨提示
-		"thing5": {Value: task.Content}, // 处理操作
+		"thing7": {Value: "请及时查看您的植物状态"},                              // 温馨提示
+		"thing5": {Value: task.Content},                               // 处理操作
 	}
 
 	reqBody := SubscribeMessageRequest{
@@ -219,10 +228,10 @@ func SendSubscribeMessage(ctx context.Context, task *model.RemindTask) error {
 	}
 
 	jsonData, _ := json.Marshal(reqBody)
-	
+
 	// 在微信云托管中，可以直接调用微信 API 接口，无需 access_token
 	apiURL := "http://api.weixin.qq.com/cgi-bin/message/subscribe/send"
-	
+
 	resp, err := http.Post(apiURL, "application/json", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return err
@@ -256,12 +265,28 @@ func StartRemindWorker() {
 
 func checkAndSendReminders() {
 	ctx := context.Background()
+	if bridge.Enabled() {
+		for i := 0; i < 20; i++ {
+			var tasks []model.RemindTask
+			if bridge.Call(ctx, "ClaimReminder", &tasks) != nil || len(tasks) != 1 {
+				return
+			}
+			status := 1
+			if err := SendSubscribeMessage(ctx, &tasks[0]); err != nil {
+				status = 2
+			}
+			if bridge.Call(ctx, "FinishReminder", nil, tasks[0].ID, status) != nil {
+				return
+			}
+		}
+		return
+	}
 	db := dao.GetDB(ctx)
 	if db == nil {
 		return
 	}
 	var tasks []model.RemindTask
-	
+
 	// 查找待发送的预约
 	now := time.Now()
 	err := db.Where("status = ? AND remind_time <= ?", 0, now).Find(&tasks).Error

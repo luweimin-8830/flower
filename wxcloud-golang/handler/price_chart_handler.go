@@ -5,6 +5,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"time"
 	"wxcloud-golang/db"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/db/model"
 	"wxcloud-golang/response"
 )
@@ -77,6 +78,15 @@ func GetPriceChartHandler(c *gin.Context) {
 	openID := c.GetHeader("X-WX-OPENID")
 	if openID == "" {
 		response.FailWithCode(c, 403, "无权查看该家庭统计")
+		return
+	}
+	if bridge.Enabled() {
+		var rows []priceCount
+		if err := bridge.Call(c.Request.Context(), "PriceChart", &rows, req.FamilyID, start, end); err != nil {
+			response.Fail(c, err.Error())
+			return
+		}
+		response.Success(c, summarizePrices(rows))
 		return
 	}
 	var members int64

@@ -109,6 +109,7 @@ func CreatePlantHandler(c *gin.Context) {
 	fullPlant, err := service.GetPlant(ctx, plant.ID)
 	if err != nil {
 		response.Success(c, plant)
+		return
 	}
 
 	response.Success(c, fullPlant)

@@ -3,12 +3,17 @@ package service
 import (
 	"context"
 	"errors"
+	"wxcloud-golang/db/bridge"
 	"wxcloud-golang/db/dao"
 	"wxcloud-golang/db/model"
 )
 
 // BatchAddPlantLogs 业务逻辑：添加日志
 func BatchAddPlantLogs(ctx context.Context, logs []*model.PlantLog, imageIDs []uint) error {
+	// CloudBase checks all plants inside the same write transaction.
+	if bridge.Enabled() {
+		return dao.BatchCreatePlantLogs(ctx, logs, imageIDs)
+	}
 	// 1. 判断是否今日已有相同操作 (仅针对批量添加中的第一个植物做演示，或循环检查)
 	// 如果是快捷护理，通常是针对单棵植物或一批植物的今日去重
 	for _, log := range logs {
