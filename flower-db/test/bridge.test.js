@@ -188,8 +188,24 @@ test('paging and chunked relation lookup across 100 documents', async () => {
   const db = fixture()
   const { store } = require('../store')
   const s = store(db, db)
-  const ids = Array.from({ length: 211 }, (_, i) => i + 1)
+  const ids = Array.from({ length: 1011 }, (_, i) => i + 1)
   for (const id of ids) await s.col('plant').add({ _id: String(id), id, family_id: 1, deleted_at: null })
-  assert.equal((await s.all('plant', { family_id: 1 })).length, 211)
-  assert.equal(new Set((await s.many('plant', 'id', [...ids, ...ids])).map((p) => p.id)).size, 211)
+  assert.equal((await s.all('plant', { family_id: 1 })).length, 1011)
+  assert.equal(new Set((await s.many('plant', 'id', [...ids, ...ids])).map((p) => p.id)).size, 1011)
+})
+test('cutover blocks writes until enabled and allows signed rollback probes', async () => {
+  const db = fixture()
+  const previous = process.env.FLOWER_DB_WRITES
+  process.env.FLOWER_DB_WRITES = 'gated'
+  try {
+    const req = sign('test', 'CreateUser', [{ openId: 'test' }])
+    assert.equal((await handle(req, db, key, 'gated')).code, 'READ_ONLY')
+    assert.equal((await handle(sign('', 'VerifyTransaction', []), db, key, 'gated')).data, 'rolled_back')
+    await db.collection('flower_counters').add({ _id: 'cutover_v1', enabled: true })
+    assert.equal((await handle(req, db, key, 'gated')).code, 'OK')
+    assert.equal((await handle(sign('', 'ClaimReminder', []), db, key, 'gated')).data.length, 0)
+  } finally {
+    if (previous === undefined) delete process.env.FLOWER_DB_WRITES
+    else process.env.FLOWER_DB_WRITES = previous
+  }
 })

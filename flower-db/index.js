@@ -33,6 +33,27 @@ async function handle(event, db, key, writable = false) {
       await db.collection('flower_user').limit(1).field({ _id: true }).get()
       return { code: 'OK', data: env }
     }
+    // End-to-end smoke test. No caller-supplied table, identity or record is used.
+    if (op === 'VerifyTransaction') {
+      check(actor === '' && process.env.FLOWER_DB_WRITES === 'gated')
+      const tx = await db.startTransaction()
+      const who = 'probe_' + nonce
+      try {
+        const s = store(tx, db)
+        await s.replay(who, nonce, ts)
+        await execute(s, who, 'CreateUser', [{ openId: who }])
+        const family = await execute(s, who, 'CreateFamily', [{ ownerOpenId: who, name: 'probe' }])
+        const tag = await execute(s, who, 'CreateTag', [
+          { familyId: family.id, name: 'probe', color: '', sortOrder: 0 },
+        ])
+        const list = await execute(s, who, 'GetTagByFamilyID', [family.id])
+        check(list.length === 1 && list[0].id === tag.id, 'FAILED')
+      } finally {
+        await tx.rollback()
+      }
+      check(!(await store(db, db).one('user', { open_id: who })), 'FAILED')
+      return { code: 'OK', data: 'rolled_back' }
+    }
     const worker = ['ClaimReminder', 'FinishReminder', 'ReminderPlant'].includes(op)
     check(typeof actor === 'string' && (worker ? actor === '' : actor.length > 0))
     const run = async (conn) => {
@@ -41,9 +62,21 @@ async function handle(event, db, key, writable = false) {
       return wire(await execute(s, actor, op, args || []))
     }
     if (reads.has(op)) return { code: 'OK', data: await run(db) }
-    check(writable, 'READ_ONLY')
+    check(writable === true || writable === 'gated', 'READ_ONLY')
+    if (writable === 'gated') {
+      const gate = await store(db, db).one('counters', { _id: 'cutover_v1' })
+      check(gate?.enabled === true, 'READ_ONLY')
+    }
+    if (op === 'ClaimReminder') {
+      const next = (await store(db, db).all('remind_task', { status: 0 }, 'remind_time', 'asc', 1))[0]
+      if (!next || next.remind_time > require('./store').stamp()) return { code: 'OK', data: [] }
+    }
     const tx = await db.startTransaction()
     try {
+      if (writable === 'gated') {
+        const gate = await store(tx, db).one('counters', { _id: 'cutover_v1' })
+        check(gate?.enabled === true, 'READ_ONLY')
+      }
       const data = await run(tx)
       await tx.commit()
       return { code: 'OK', data }
@@ -58,6 +91,7 @@ async function handle(event, db, key, writable = false) {
 let db
 exports.main = async (event) => {
   db ??= require('@cloudbase/node-sdk').init({ env }).database()
-  return handle(event, db, process.env.FLOWER_DB_SECRET, process.env.FLOWER_DB_WRITES === '1')
+  const flag = process.env.FLOWER_DB_WRITES
+  return handle(event, db, process.env.FLOWER_DB_SECRET, flag === 'gated' ? flag : flag === '1')
 }
 exports.handle = handle

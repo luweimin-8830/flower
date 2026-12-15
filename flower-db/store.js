@@ -39,7 +39,7 @@ function store(db, root) {
   async function all(t, filter = {}, order = '_id', direction = 'asc', limit = Infinity) {
     const out = []
     while (out.length < limit) {
-      const n = Math.min(100, limit - out.length)
+      const n = Math.min(db === root ? 500 : 100, limit - out.length)
       const { data } = await col(t).where(filter).orderBy(order, direction).skip(out.length).limit(n).get()
       out.push(...data)
       if (data.length < n) break
@@ -53,7 +53,8 @@ function store(db, root) {
     const ids = [...new Set(values.filter((x) => x != null && x !== 0))]
     // Independent read batches may overlap. Keep transaction operations sequential.
     const batches = []
-    for (let i = 0; i < ids.length; i += 50) batches.push(ids.slice(i, i + 50))
+    const size = db === root ? 400 : 50
+    for (let i = 0; i < ids.length; i += size) batches.push(ids.slice(i, i + size))
     const results = []
     let next = 0
     async function worker() {
