@@ -132,6 +132,7 @@
 </template>
 
 <script>
+import { choosePhotos, preparePhoto, reportImageErrors, selectionError } from '../../utils/imageUpload';
 import { parsePlantPrice, formatPlantPrice } from '../../utils/plantPrice';
 import navBar from '@/components/navBar.vue'
 import { callContainer } from '../../utils/request';
@@ -143,6 +144,7 @@ export default {
 	},
 	data() {
 		return {
+			preparingCover: false,
 			menuButtonInfo: {},
 			topBarHeight: 0,
 			paddingLeft: 0,
@@ -272,7 +274,7 @@ export default {
 			wx.navigateBack()
 		},
 		async save() {
-			if (!this.isSave) return;
+			if (!this.isSave || this.preparingCover) return;
             let priceCents;
             try { priceCents = parsePlantPrice(this.priceInput); }
             catch (error) { uni.showToast({ title: error.message, icon: 'none' }); return; }
@@ -292,32 +294,41 @@ export default {
 				return;
 			}
 			if (this.uploadImage.isUpload) {
-				const timestamp = Math.floor(new Date().getTime() / 1000);
-				const random = Math.floor(Math.random() * 1000000).toString().padStart(6, '0');
-				const name = `${timestamp}${random}.jpg`;
+				try {
+					const timestamp = Math.floor(new Date().getTime() / 1000);
+					const random = Math.floor(Math.random() * 1000000).toString().padStart(6, '0');
+					const name = `${timestamp}${random}.jpg`;
 
-				const uploadFile = await new Promise((resolve, reject) => {
-					wx.cloud.uploadFile({
-						cloudPath: this.familyId + '/' + name,
-						filePath: this.uploadImage.url,
-						config: {
-							env: 'prod-0gr2o3qpe533f1fb'
-						},
-						success: resolve,
-						fail: reject,
+					const uploadFile = await new Promise((resolve, reject) => {
+						wx.cloud.uploadFile({
+							cloudPath: this.familyId + '/' + name,
+							filePath: this.uploadImage.url,
+							config: {
+								env: 'prod-0gr2o3qpe533f1fb'
+							},
+							success: resolve,
+							fail: reject,
+						})
 					})
-				})
-				console.log("upload image", uploadFile)
-				const fileID = uploadFile.fileID
-				const addImage = await callContainer("/api/image/add", {
-					url: fileID,
-					width: Number(this.uploadImage.width),
-					height: Number(this.uploadImage.height),
-					size: Number(this.uploadImage.size),
-					hash: this.uploadImage.sha256,
-				})
-				console.log("save image", addImage)
-				this.plant.coverId = addImage.data.id;
+					console.log("upload image", uploadFile)
+					const fileID = uploadFile.fileID
+					const addImage = await callContainer("/api/image/add", {
+						url: fileID,
+						width: Number(this.uploadImage.width),
+						height: Number(this.uploadImage.height),
+						size: Number(this.uploadImage.size),
+						hash: this.uploadImage.sha256,
+					})
+					console.log("save image", addImage)
+					if (addImage?.code !== 0 || !addImage.data?.id) throw new Error('封面保存失败，请重试');
+					this.plant.coverId = addImage.data.id;
+					this.uploadImage.isUpload = false;
+				} catch (error) {
+					this.isSave = true;
+					this.$refs.loading.close();
+					uni.showModal({ title: '封面上传失败', content: error?.message || '请检查网络后重试。', showCancel: false });
+					return;
+				}
 			}
 			this.plant.tags = this.tags.filter(item => item.active).map(item => ({ id: item.id })) || []
 			console.log("name", this.plant.name)
@@ -391,73 +402,33 @@ export default {
 
 		},
 		async uploadImages() {
+			if (this.preparingCover || !this.isSave) return;
+			this.preparingCover = true;
+			let loading = false;
+			let errors = [];
 			try {
-				const result = await new Promise((resolve, reject) => {
-					wx.chooseMedia({
-						count: 1,
-						mediaType: ['image'],
-						success: resolve,
-						fail: reject
-					})
-				})
-				const file = result.tempFiles[0]
-				// 微信原生图片裁剪：交互方式与头像裁剪一致，固定为 1:1。
-				let finalPath = file.tempFilePath
+				const result = await choosePhotos(1);
+				const file = result.tempFiles[0];
+				let path = file.tempFilePath;
 				if (wx.cropImage) {
-					const cropResult = await new Promise((resolve, reject) => {
-						wx.cropImage({ src: file.tempFilePath, cropScale: '1:1', success: resolve, fail: reject })
-					})
-					finalPath = cropResult.tempFilePath
+					const crop = await new Promise((success, fail) => {
+						wx.cropImage({ src: path, cropScale: '1:1', success, fail });
+					});
+					path = crop.tempFilePath;
 				}
-				let finalSize = file.size
-				try {
-					const stat = await new Promise((resolve, reject) => wx.getFileSystemManager().stat({ path: finalPath, success: resolve, fail: reject }))
-					finalSize = stat.stats.size
-				} catch (e) { console.warn('读取裁剪图片大小失败:', e) }
-				this.uploadImage.url = finalPath;
-				this.uploadImage.size = finalSize;
-				const MAX_SIZE = 2 * 1024 * 1024 // 2MB
-				if (finalSize > MAX_SIZE) {
-					wx.showToast({
-						title: '不能超过2MB',
-						icon: 'error',
-						duration: 2000
-					})
-					return
-				}
-				this.cover = finalPath;
-				this.plant.cover.url = finalPath;
-				const imageInfo = await new Promise((resolve, reject) => {
-					wx.getImageInfo({
-						src: finalPath,
-						success: resolve,
-						fail: reject
-					})
-				})
-				this.uploadImage.width = imageInfo.width
-				this.uploadImage.height = imageInfo.height
-				const sha256 = await new Promise((resolve, reject) => {
-					wx.getFileSystemManager().getFileInfo({
-						filePath: finalPath,
-						digestAlgorithm: "sha256",
-						success: resolve,
-						fail: reject
-					})
-				})
-				this.uploadImage.sha256 = sha256.digest;
-				console.log("upload image", this.uploadImage)
-				const isImage = await callContainer("/api/image/check", {
-					hash: sha256.digest
-				})
-				console.log("last image info has image", isImage)
-				this.uploadImage.isUpload = isImage.data.uploadRequired
-				if (!isImage.data.uploadRequired) {
-					this.uploadImage.url = isImage.data.url;
-					this.plant.coverId = isImage.data.id;
-				}
+				uni.showLoading({ title: '处理图片...', mask: true });
+				loading = true;
+				const photo = await preparePhoto(path, wx.cropImage ? undefined : file.size, callContainer);
+				this.uploadImage = { ...photo, sha256: photo.hash };
+				this.cover = path;
+				if (!photo.isUpload) this.plant.coverId = photo.id;
 			} catch (error) {
-				console.error(error)
+				errors = loading ? [error?.message || '封面读取或校验失败，请重试'] : selectionError(error);
+			} finally {
+				if (loading) uni.hideLoading();
+				this.preparingCover = false;
 			}
+			reportImageErrors(errors);
 		},
 		async getPlant() {
 			try {

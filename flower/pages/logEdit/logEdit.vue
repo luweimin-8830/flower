@@ -12,8 +12,7 @@
 						<view class="care-item" v-for="(item, index) in careOptions" :key="index"
 							@click="formData.actionType = (formData.actionType === item.type ? '' : item.type)">
 							<view class="care-icon-box"
-								:class="{ 'active': formData.actionType === item.type }"
-								:style="{ backgroundColor: formData.actionType === item.type ? item.color : '#f5f5f5' }">
+								:class="{ 'active': formData.actionType === item.type }">
 								<careIcon :icon="item.icon" :type="item.type" :name="item.name"
 									:active="formData.actionType === item.type" :size="24" />
 							</view>
@@ -29,7 +28,7 @@
 				<picker mode="date" :value="formData.logTime" @change="onDateChange">
 					<view class="picker-box">
 						<text>{{ formData.logTime }}</text>
-						<uni-icons type="calendar" size="18" color="#666"></uni-icons>
+						<uni-icons type="calendar" size="18" color="var(--text-sub)"></uni-icons>
 					</view>
 				</picker>
 			</view>
@@ -42,7 +41,7 @@
 
 			<!-- 4. 图片上传 -->
 			<view class="section">
-				<text class="section-title">记录照片 (最多9张)</text>
+				<text class="section-title">记录照片（最多9张，每张不超过{{ imageLimitMB }} MB）</text>
 				<view class="image-grid">
 					<view class="image-item" v-for="(img, index) in uploadImages" :key="index">
 						<image :src="img.url" mode="aspectFill" @click="previewImage(index)"></image>
@@ -51,7 +50,7 @@
 						</view>
 					</view>
 					<view class="image-item add-btn" v-if="uploadImages.length < 9" @click="chooseImage">
-						<uni-icons type="plusempty" size="30" color="#999"></uni-icons>
+						<uni-icons type="plusempty" size="30" color="var(--text-sub)"></uni-icons>
 					</view>
 				</view>
 			</view>
@@ -69,6 +68,7 @@
 </template>
 
 <script>
+import { choosePhotos, preparePhoto, reportImageErrors, selectionError, imageLimitMB } from '../../utils/imageUpload';
 import navBar from '@/components/navBar.vue'
 import careIcon from '@/components/careIcon.vue'
 import { callContainer } from '../../utils/request';
@@ -87,6 +87,7 @@ export default {
 				content: ''
 			},
 			careOptions: [],
+			imageLimitMB,
 			uploadImages: [],
 			isSaving: false,
 			familyId: 0
@@ -139,8 +140,7 @@ export default {
 				const growthOption = {
 					name: '成长记录',
 					type: 'record',
-					icon: 'care-record',
-					color: '#A7C190'
+					icon: 'care-record'
 				};
 				
 				if (result.data) {
@@ -172,66 +172,30 @@ export default {
 			this.formData.logTime = e.detail.value;
 		},
 		async chooseImage() {
+			if (this.isSaving) return;
+			let result;
 			try {
-			const res = await new Promise((resolve, reject) => {
-				wx.chooseMedia({
-					count: 9 - this.uploadImages.length,
-					mediaType: ['image'],
-					success: resolve,
-					fail: reject
-				})
-			});
-				
-				const files = res.tempFiles;
-				uni.showLoading({ title: '处理图片...' });
-				
-				for (let file of files) {
-					// 1. 大小检查
-					const MAX_SIZE = 2 * 1024 * 1024; // 2MB
-					if (file.size > MAX_SIZE) {
-						uni.showToast({ title: '图片不能超过2MB', icon: 'none' });
-						continue;
+				result = await choosePhotos(9 - this.uploadImages.length);
+			} catch (error) {
+				reportImageErrors(selectionError(error));
+				return;
+			}
+			const errors = [];
+			uni.showLoading({ title: '处理图片...', mask: true });
+			try {
+				for (const [index, file] of result.tempFiles.entries()) {
+					try {
+						const photo = await preparePhoto(file.tempFilePath, file.size, callContainer);
+						this.uploadImages.push({ ...photo, isNew: true });
+					} catch (error) {
+						const reason = error?.message || '图片读取或校验失败，请检查网络后重试';
+						errors.push('第' + (index + 1) + '张：' + reason);
 					}
-
-					// 2. 获取图片信息
-					const imageInfo = await new Promise((resolve, reject) => {
-						wx.getImageInfo({
-							src: file.tempFilePath,
-							success: resolve,
-							fail: reject
-						})
-					});
-
-					// 3. 计算 SHA256
-					const fileInfo = await new Promise((resolve, reject) => {
-						wx.getFileSystemManager().getFileInfo({
-							filePath: file.tempFilePath,
-							digestAlgorithm: "sha256",
-							success: resolve,
-							fail: reject
-						})
-					});
-					const hash = fileInfo.digest;
-
-					// 4. 秒传检查
-					const checkRes = await callContainer("/api/image/check", { hash });
-					
-					this.uploadImages.push({
-						url: checkRes.data.uploadRequired ? file.tempFilePath : checkRes.data.url,
-						size: file.size,
-						width: imageInfo.width,
-						height: imageInfo.height,
-						hash: hash,
-						isUpload: checkRes.data.uploadRequired,
-						id: checkRes.data.id,
-						isNew: true
-					});
 				}
-				uni.hideLoading();
-			} catch (e) { 
-				console.error(e); 
+			} finally {
 				uni.hideLoading();
 			}
+			reportImageErrors(errors);
 		},
 		removeImage(index) {
 			this.uploadImages.splice(index, 1);
@@ -252,7 +216,9 @@ export default {
 				return;
 			}
 			
+			if (this.isSaving) return;
 			this.isSaving = true;
+			let savingPhotos = true;
 			try {
 				// 1. 处理图片
 				const imageIds = [];
@@ -289,12 +255,17 @@ export default {
 						size: img.size,
 						hash: img.hash
 					});
-					imageIds.push(saveImgRes.data.id);
+					if (saveImgRes?.code !== 0 || !saveImgRes.data?.id) throw new Error('图片保存失败，请重试');
+					img.id = saveImgRes.data.id;
+					img.isUpload = false;
+					imageIds.push(img.id);
 				}
 				
 				// 2. 保存日志
+				savingPhotos = false;
+				let result;
 				if (this.type === 'add') {
-					await callContainer("/api/plant/log/add", {
+					result = await callContainer("/api/plant/log/add", {
 						plantIds: [this.plantId],
 						actionType: this.formData.actionType,
 						content: this.formData.content,
@@ -302,7 +273,7 @@ export default {
 						imageIds: imageIds
 					});
 				} else {
-					await callContainer("/api/plant/log/update", {
+					result = await callContainer("/api/plant/log/update", {
 						id: this.logId,
 						actionType: this.formData.actionType,
 						content: this.formData.content,
@@ -311,13 +282,15 @@ export default {
 					});
 				}
 				
+				if (result?.code !== 0) throw new Error(result?.msg || '保存失败');
 				uni.showToast({ title: '保存成功', icon: 'success' });
 				uni.$emit('refreshHomeList');
 				uni.$emit('refreshPlantDetail');
 				setTimeout(() => uni.navigateBack(), 1500);
 			} catch (e) {
 				console.error(e);
-				uni.showToast({ title: e.message || '保存失败', icon: 'none' });
+				uni.showModal({ title: savingPhotos ? '图片上传失败' : '保存失败',
+					content: e?.message || '请检查网络后重试。', showCancel: false });
 			} finally {
 				this.isSaving = false;
 			}
@@ -329,7 +302,7 @@ export default {
 <style lang="scss" scoped>
 .container {
 	min-height: 100vh;
-	background-color: #C1D0B7;
+	background-color: var(--page-bg);
 	padding-bottom: calc(50px + env(safe-area-inset-bottom));
 }
 
@@ -339,7 +312,7 @@ export default {
 
 .section {
 	margin-bottom: 24px;
-	background-color: rgba(255, 255, 255, 0.55);
+	background-color: var(--card-bg);
 	padding: 16px;
 	border-radius: 16px;
 }
@@ -354,13 +327,13 @@ export default {
 
 .care-scroll {
 	width: 100%;
-	height: 150rpx;
+	white-space: nowrap;
 }
 
 .care-list {
 	display: inline-flex;
-	padding: 12px 60rpx 12px 10px;
-	height: 100%;
+	padding: 6px 10px;
+	vertical-align: top;
 }
 
 .care-item {
@@ -368,29 +341,32 @@ export default {
 	flex-direction: column;
 	align-items: center;
 	margin-right: 12px;
-	width: 110rpx;
+	width: 56px;
 	flex-shrink: 0;
 	
 	.care-icon-box {
-		width: 90rpx;
-		height: 90rpx;
+		flex: none;
+		width: 44px;
+		height: 44px;
+		background-color: var(--surface-bg);
 		border-radius: 50%;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		margin-bottom: 6px;
 		border: 1px solid transparent;
-		transition: all 0.2s;
+		transition: background-color 0.2s;
 		
 		&.active {
-			transform: scale(1.1);
-			box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
+			background-color: var(--primary-color);
+			box-shadow: 0 4px 10px var(--shadow-color);
 		}
 	}
 	
 	.care-name {
 		font-size: 11px;
-		color: #999;
+		line-height: 16px;
+		color: var(--text-sub);
 		text-align: center;
 		width: 100%;
 		white-space: nowrap;
@@ -406,20 +382,20 @@ export default {
 
 .picker-box {
 	height: 44px;
-	background-color: rgba(255,255,255,0.6);
+	background-color: var(--surface-bg);
 	border-radius: 8px;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	padding: 0 12px;
 	font-size: 14px;
-	color: #333;
+	color: var(--text-color);
 }
 
 .content-input {
 	width: 100%;
 	height: 100px;
-	background-color: rgba(255,255,255,0.6);
+	background-color: var(--surface-bg);
 	border-radius: 8px;
 	padding: 12px;
 	font-size: 14px;
@@ -445,11 +421,11 @@ export default {
 	}
 	
 	&.add-btn {
-		background-color: rgba(255,255,255,0.6);
+		background-color: var(--surface-bg);
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		border: 1px dashed #ccc;
+		border: 1px dashed var(--border-color);
 	}
 	
 	.delete-btn {
@@ -472,7 +448,7 @@ export default {
 
 .save-btn {
 	background-color: var(--primary-color);
-	color: #fff;
+	color: var(--button-text);
 	height: 48px;
 	border-radius: 24px;
 	display: flex;
